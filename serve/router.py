@@ -183,9 +183,19 @@ class Router:
         """What /v1/models lists: every configured model, loaded or not; while the server registers them, the ones
         not registered yet (or refused) come from the config alone."""
         if self.registry is not None:
-            return [self._row(slot.svc) if slot.state == READY else self.registry.placeholder(slot, self.created)
-                    for slot in list(self.registry.slots)]
-        return [self._row(svc) for svc in self.services]
+            out = []
+            for slot in list(self.registry.slots):
+                if slot.state != READY:
+                    out.append(self.registry.placeholder(slot, self.created))
+                    continue
+                row = self._row(slot.svc)
+                out += [row] + [{**row, "id": n} for n in slot.svc.mab776_ids()]   # mab776: the -a id and the aliases
+            return out
+        out = []
+        for svc in self.services:
+            row = self._row(svc)
+            out += [row] + [{**row, "id": n} for n in svc.mab776_ids()]          # mab776: the -a id and the aliases
+        return out
 
     def _row(self, svc) -> dict:
         model = svc.model_entry()
