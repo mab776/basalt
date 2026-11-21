@@ -209,7 +209,7 @@ class Http(unittest.TestCase):
         self.assertEqual(self.svc.waiting, {})
 
     def test_the_removed_endpoints_are_gone(self):
-        for path in ("/api/requests", "/settings", "/config", "/mcp"):
+        for path in ("/api/requests", "/config", "/mcp"):   # mab776: /settings is back (mode page)
             self.assertEqual(self.call(path)[0], 404, path)
 
     def test_api_monitor_shell_and_empty_trace(self):
@@ -222,6 +222,11 @@ class Http(unittest.TestCase):
         self.assertNotIn("enabled", body)
         self.assertNotIn("api_monitor", self.call("/health")[1])
         self.assertEqual(self.call("/api/monitor?id=deadbeef0000")[0], 404)
+
+    def test_mab776_settings(self):
+        code, body = self.call("/settings")
+        self.assertEqual(code, 200)
+        self.assertIn("defaults", body)
 
     # --- /api/logs
     def state_event(self, response):
