@@ -104,6 +104,7 @@ class Router:
                 with self.park_lock:
                     model["parked_mib"] = self.cache.held_mib(svc) if svc in self.cache else None
             out.append(model)
+            out += [{**model, "id": n} for n in svc.mab776_ids()]   # mab776: the -a id and the aliases
         return out
 
     def swap_status(self) -> dict | None:
