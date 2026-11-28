@@ -88,7 +88,7 @@ GLOBAL = {
     "mtp.pre_fc_norm_embedding.weight": ("mtp.pre_fc_norm_embedding.weight", "F32", "norm"),
     "mtp.pre_fc_norm_hidden.weight": ("mtp.pre_fc_norm_hidden.weight", "F32", "norm"),
 }
-QUANT_SIDE = re.compile(r"\.(weight_scale|weight_scale_2|input_scale|weight_global_scale|input_global_scale)$")
+QUANT_SIDE = re.compile(r"\.(weight_scale|weight_scale_2|input_scale|weight_global_scale|input_global_scale|k_scale|v_scale)$")   # mab776: + vLLM fp8 KV scales (unused)
 METHODS = dict(C.METHODS, id="as stored")
 
 
@@ -167,6 +167,8 @@ class Plan:
                 form = "F8"           # FP8 projections keep their codes and scale
             if form == "Q8" and packed and not mm:
                 form = "FP4"          # NVFP4 projections keep their codes and scales
+            if form == "FP4" and dt == "BF16" and not mm and gname != "output.weight":
+                form = "FP4Q"         # mab776: a BF16 MLP (orcarouter's FP8 layers 56-63, unpacked) rounded once to NVFP4
             if gname == "output.weight" and form == "FP4" and dt == "BF16":
                 form = "FP4Q" if head == "nvfp4" else "F8Q"   # a BF16 head: rounded once to FP8 rows or NVFP4
             elif gname == "output.weight" and head == "fp8":
