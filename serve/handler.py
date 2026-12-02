@@ -664,7 +664,7 @@ def make_handler(target: Service | Router):
                     code = (200 if result in ("asleep", "awake") else 409 if result == "busy"
                             else 501 if result == "unsupported" else 503)
                     self._json(code, {"status": result})
-                return
+                    return
                 if path == "/settings":                      # mab776: the mode page's Normal/Abliterated, live
                     if not self._authorized():
                         return
