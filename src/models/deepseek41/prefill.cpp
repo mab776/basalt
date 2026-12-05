@@ -662,7 +662,9 @@ private:
         }
         DS_CUDA(cudaStreamSynchronize(st_[0]));
         if (nc_ > 1) DS_CUDA(cudaStreamSynchronize(st_[1]));
-        for (size_t i : eng_order) {   // the GPU's wait for each Engram layer's rows, from the marks at the layer
+        // mab776 (upstream #1206): picture rows (embd) record no Engram marks; timing events never recorded fails with
+        // cudaErrorInvalidResourceHandle and stays the thread's last error, which the drafter's inject then reports as its own
+        if (!embd) for (size_t i : eng_order) {   // the GPU's wait for each Engram layer's rows, from the marks at the layer
             const int c = m_.card_of(en.layers[i]);
             core::OnDevice there(dev_[(size_t) c]);
             float ms = 0;
