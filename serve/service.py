@@ -75,6 +75,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
         budget_req = sampling
         budget_ready = False
         sampling = self.with_defaults(sampling)
+        if getattr(self.request_ctx, "ablit", False):    # mab776: the -a id always steers
+            sampling = {**(sampling or {}), "experimental_speed_projection": True}
         parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
         declared = [t.get("name") for t in tools or [] if t.get("name")]
         # The answer's text from a call opener at the start of a line is held until the reply shows whether it was a
