@@ -213,7 +213,7 @@ class Http(unittest.TestCase):
         self.assertEqual(self.svc.waiting, {})
 
     def test_the_removed_endpoints_are_gone(self):
-        for path in ("/api/requests", "/settings", "/config", "/mcp"):
+        for path in ("/api/requests", "/config", "/mcp"):   # mab776: /settings is back (mode page)
             self.assertEqual(self.call(path)[0], 404, path)
 
     def test_both_urls_serve_the_one_shell(self):
@@ -227,6 +227,11 @@ class Http(unittest.TestCase):
         body = pages["/"]
         for part in (b"web/app.js", b"web/monitor.js", b"web/shell.js", b'id="view-console"', b'id="view-requests"'):
             self.assertIn(part, body)
+
+    def test_mab776_settings(self):
+        code, body = self.call("/settings")
+        self.assertEqual(code, 200)
+        self.assertIn("defaults", body)
 
     def test_api_monitor_shell_and_empty_trace(self):
         with urllib.request.urlopen(self.base + "/api-monitor", timeout=10) as r:

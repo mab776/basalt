@@ -25,7 +25,7 @@ from serve.monitor import clear as clear_monitor, gather
 from serve.prompt import ContextOverflow
 from serve.router import POOL_PREFIX_CHARS, Router
 from serve.startup import RETRY_AFTER_S
-from serve.service_core import QUEUE_BEAT_S
+from serve.service_core import MAB776_ABLIT_MODEL, QUEUE_BEAT_S
 from serve.service import Service
 from serve.util.ui_state import UIState, stream_state
 from serve.handler_body import BadBody, body_reading
@@ -565,6 +565,9 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
             elif path == "/slots":
                 if self._authorized():
                     self._json(200, router.slot_rows(router.shown()))
+            elif path == "/settings":                       # mab776: Strata's shared-settings read, for the mode page
+                if self._authorized():
+                    self._json(200, {"defaults": dict(router.shown().sampling_defaults)})
             elif path == "/v1/status":
                 if self._authorized():
                     status = router.shown().v1_status() if router.services else {"service": "basalt"}
@@ -663,6 +666,17 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                     result = router.pause(unload)
                     self._json(200, {"status": "paused"} if result == "paused"
                                 else {"status": "paused", "unload": result})
+                    return
+                if path == "/settings":                      # mab776: the mode page's Normal/Abliterated, live
+                    if not self._authorized():
+                        return
+                    d = req.get("defaults") if isinstance(req.get("defaults"), dict) else req
+                    v = d.get("experimental_speed_projection")
+                    if not isinstance(v, bool):
+                        raise ValueError("defaults.experimental_speed_projection: true or false")
+                    for svc in router.services:              # every model entry, then the cache key follows per request
+                        svc.sampling_defaults["experimental_speed_projection"] = v
+                    self._json(200, {"defaults": dict(router.shown().sampling_defaults)})
                     return
                 if path.startswith("/v1/responses/"):        # nothing is stored
                     self._json(404, responses_error_body("this server keeps no responses (stateless); send the "
@@ -799,6 +813,10 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                 self.svc.request_ctx.path = path
                 self.svc.request_ctx.model = self.svc.model  # always the served name, never the requested one
                 self.svc.request_ctx.arrived = time.time()   # arrival timestamp for end-to-end / TTFT histograms
+                # mab776: the -a id turns the vector on; the -a id and the aliases answer under their own name
+                self.svc.request_ctx.ablit = bool(MAB776_ABLIT_MODEL) and requested == MAB776_ABLIT_MODEL
+                if requested in self.svc.mab776_ids():
+                    self.svc.request_ctx.model = requested
                 with document_sources(self._image_access()):   # a document by URL or path follows the image rules
                     if path == "/v1/responses":
                         self._responses(req)
