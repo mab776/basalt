@@ -651,6 +651,8 @@ private:
     int32_t* held_dev_ = nullptr;            ///< [layer * n_expert + e] 0 when a GPU holds it, else -1 (device)
     int32_t* held_pin_ = nullptr;            ///< its staging (pinned host)
     std::vector<int32_t> held_pub_;          ///< what was published last
+    bool held_ram_ = false;                  ///< mab776: MAB776_HELD_RAM=1 - the lossy flags also count RAM-tier experts as held (only file/SSD ones are pushed away / skipped)
+    bool route_held(int layer, int e) const { return held(layer, e) || (held_ram_ && pinned(layer, e)); }
     cudaEvent_t held_ev_ = nullptr;          ///< behind the last publish's copies
     unsigned long long* route_counts_ = nullptr;
     float* zero_row_ = nullptr;

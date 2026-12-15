@@ -1,5 +1,6 @@
 // src/core/expert_tier_ram.cpp - the routed-expert tiers' RAM copies and route tables, the slot classes of a layer and
 // the seeding of the base slots.
+#include <cstdlib>
 #include "basalt/core/expert_tier.hpp"
 
 #include "basalt/core/device.hpp"
@@ -279,9 +280,13 @@ bool ExpertTier::held(int layer, int e) const {
 // The lossy routing flags' table, counters and zero row, once the slots are placed; off when every expert is held.
 bool ExpertTier::open_route(std::string& err) {
     if (s_.route_tail_skip <= 0 && s_.route_prior <= 0.0f) return true;
+    if (const char* v = std::getenv("MAB776_HELD_RAM"); v != nullptr && v[0] == '1') {
+        held_ram_ = true;
+        basalt::log::info(s_.area.c_str(), "mab776: route-prior / route-tail-skip count RAM-tier experts as held (only file experts are pushed away)");
+    }
     bool all = true;
     for (int l = 0; all && l < n_layers_; ++l)
-        for (int e = 0; all && e < n_expert_; ++e) all = held(l, e);
+        for (int e = 0; all && e < n_expert_; ++e) all = route_held(l, e);
     if (all) {
         if (s_.route_tail_skip > 0) basalt::log::info(s_.area.c_str(), "route-tail-skip is off: every expert is held by a GPU");
         if (s_.route_prior > 0.0f) basalt::log::info(s_.area.c_str(), "route-prior is off: every expert is held by a GPU");
@@ -313,7 +318,7 @@ void ExpertTier::publish_held(cudaStream_t stream) {
             int32_t* pin = held_pin_ + (size_t) layer * ne;
             int32_t* pub = held_pub_.data() + (size_t) layer * ne;
             for (int e = 0; e < n_expert_; ++e) {
-                const int32_t v = held(layer, e) ? 0 : -1;
+                const int32_t v = route_held(layer, e) ? 0 : -1;
                 c |= v != pub[e];
                 pin[e] = pub[e] = v;
             }
