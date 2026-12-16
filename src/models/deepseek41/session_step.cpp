@@ -123,6 +123,7 @@ bool Session::enqueue_head(int il, int64_t pos, int32_t token, void* st, bool wi
     if (lossy_) {   // a decode window with the lossy routing flags: the experts the GPUs hold
         ra.held = lossy_->held_tabs(il);
         ra.prior = lossy_->route_prior();
+        ra.mab776_layer = il;   // mab776 (experiment): flip counters per layer
     }
 
     // each sublayer's mixes run beside its collapse: only its expansion reads them (captured after the collapse, so a

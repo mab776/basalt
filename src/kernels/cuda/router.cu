@@ -27,11 +27,19 @@
 #include <cuda_runtime.h>
 
 #include <cmath>
+#include <cstdio>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
+#include <chrono>
 
 namespace basalt::kernels {
 namespace {
+
+// mab776 (experiment): route-prior flip counters per layer: [layer][0] token rows routed with the prior,
+// [1] rows whose top-k differs from the unbiased router's, [2] experts swapped in (= swapped out).
+__device__ unsigned long long g_mab776_flip[128][3];
 
 constexpr int kMaxTok = 8;          // tokens per logits launch
 constexpr int kLogitThreads = 256;  // one block per gate row
@@ -284,13 +292,37 @@ __device__ void router_select_token(const float* __restrict__ logits, const floa
 template <bool kPrior>
 __global__ void router_select_kernel(const float* __restrict__ logits, const float* __restrict__ bias, int n_expert,
                                      int k, float scale, int gate, int32_t* __restrict__ ids, float* __restrict__ weights,
-                                     ResidentTabs held, float prior) {
+                                     ResidentTabs held, float prior, int layer) {
     pdl_wait();
     pdl_launch_dependents();
     __shared__ SelectScratch sh;
     const int t = blockIdx.x;
     router_select_token<kPrior>(logits + (size_t) t * n_expert, bias, n_expert, k, scale, gate, ids + (size_t) t * k,
                                 weights + (size_t) t * k, sh, held, prior);
+    if constexpr (kPrior) {   // mab776: would this expert be in the UNBIASED top-k? count the differences
+        if (layer < 0 || layer >= 128) return;
+        __shared__ float b0s[kMaxExpert];
+        __shared__ int swapped;
+        const int e = threadIdx.x;
+        const float* lg = logits + (size_t) t * n_expert;
+        float s0 = score(lg[e], gate);
+        float b0 = bias ? s0 + bias[e] : s0;
+        if (isnan(b0)) b0 = -INFINITY;
+        b0s[e] = b0;
+        if (e == 0) swapped = 0;
+        __syncthreads();
+        int r0 = 0;
+        for (int j = 0; j < n_expert; ++j) r0 += (b0s[j] > b0) | ((b0s[j] == b0) & (j < e));
+        const int32_t* sel = ids + (size_t) t * k;
+        bool inb = false;
+        for (int r = 0; r < k; ++r) inb |= sel[r] == e;
+        if (inb && r0 >= k) atomicAdd(&swapped, 1);
+        __syncthreads();
+        if (e == 0) {
+            atomicAdd(&g_mab776_flip[layer][0], 1ull);
+            if (swapped) { atomicAdd(&g_mab776_flip[layer][1], 1ull); atomicAdd(&g_mab776_flip[layer][2], (unsigned long long) swapped); }
+        }
+    }
 }
 
 // G gate rows per block for n_embd == 2304 (576 float4s = 2 * 256 + 64) with PDL overlap: a block reads its tokens'
@@ -518,9 +550,31 @@ void router_select(const float* logits, const float* bias, int n_tokens, const R
     if (a.n_expert % 32 || a.n_expert > kMaxExpert || a.k < 1 || a.k > 16 || a.k > a.n_expert)
         throw std::invalid_argument("router_select: unsupported geometry");
     cudaStream_t st = (cudaStream_t) stream;
+    if (a.prior > 0.0f && a.held.n > 0) {   // mab776: a thread writes the flip counters to /tmp/mab776_flip.tsv every 5 s
+        static std::once_flag once;
+        std::call_once(once, [] {
+            int dev = 0;
+            cudaGetDevice(&dev);
+            std::thread([dev] {
+                cudaSetDevice(dev);
+                for (;;) {
+                    std::this_thread::sleep_for(std::chrono::seconds(5));
+                    unsigned long long c[128][3];
+                    if (cudaMemcpyFromSymbol(c, g_mab776_flip, sizeof c) != cudaSuccess) { cudaGetLastError(); continue; }
+                    if (FILE* f = std::fopen("/tmp/mab776_flip.tsv.new", "w")) {
+                        std::fprintf(f, "layer\trows\trows_flipped\texperts_swapped\n");
+                        for (int l = 0; l < 128; ++l)
+                            if (c[l][0]) std::fprintf(f, "%d\t%llu\t%llu\t%llu\n", l, c[l][0], c[l][1], c[l][2]);
+                        std::fclose(f);
+                        std::rename("/tmp/mab776_flip.tsv.new", "/tmp/mab776_flip.tsv");
+                    }
+                }
+            }).detach();
+        });
+    }
     if (a.prior > 0.0f && a.held.n > 0)
         launch_pdl(router_select_kernel<true>, dim3(n_tokens), dim3(a.n_expert), 0, st, logits, bias, a.n_expert, a.k, a.weight_scale,
-                   (int) a.gate, ids, weights, a.held, a.prior);
+                   (int) a.gate, ids, weights, a.held, a.prior, a.mab776_layer);
     else if (a.n_expert == 128)
         launch_pdl(router_select_warp_kernel<128>, dim3((n_tokens + 3) / 4), dim3(128), 0, st, logits, bias, n_tokens, a.k, a.weight_scale,
                    (int) a.gate, ids, weights);
@@ -529,7 +583,7 @@ void router_select(const float* logits, const float* bias, int n_tokens, const R
                    (int) a.gate, ids, weights);
     else
         launch_pdl(router_select_kernel<false>, dim3(n_tokens), dim3(a.n_expert), 0, st, logits, bias, a.n_expert, a.k, a.weight_scale,
-                   (int) a.gate, ids, weights, a.held, 0.0f);
+                   (int) a.gate, ids, weights, a.held, 0.0f, -1);
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 

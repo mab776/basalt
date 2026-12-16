@@ -25,6 +25,7 @@ struct RouterArgs {
     /// weights stay the unbiased s of the chosen, normalised as above.  0 = the plain router, bit for bit.
     float prior = 0.0f;
     ResidentTabs held;
+    int mab776_layer = -1;            ///< mab776 (experiment): the layer, for the route-prior flip counters (/tmp/mab776_flip.tsv)
 };
 
 /// logits = gate . x (fp32, gate row-major [n_expert][n_embd]); s = the gate function of the logit; the top-k of s + bias
