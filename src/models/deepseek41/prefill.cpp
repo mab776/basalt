@@ -28,6 +28,7 @@
 #include "models/deepseek41/ops.hpp"
 #include "models/deepseek41/prefill_internal.hpp"
 #include "models/deepseek41/stq_peer_prefill.hpp"
+#include "basalt/models/deepseek41/kernels/cvec.hpp"
 #include "basalt/core/expert_tier.hpp"
 
 #include <cuda_runtime.h>
@@ -869,6 +870,7 @@ private:
                 dump_rows("ffn_shexp", il, pos0 + r1, Tf, cd.sh, n, card);
                 add(cd.moe, cd.sh, cd.sum, (int) (Tf * n), st);
                 hc_post(cd.sum, cd.x2 + (size_t) r1 * 4 * n, coef_f + (size_t) r1 * kHcCoef, kHcCoef, Tf, (int) n, cd.x + (size_t) r1 * 4 * n, st);
+                if (ds41kernels::cvec().covers(il)) ds41kernels::cvec_apply(cd.x + (size_t) r1 * 4 * n, il, Tf, 4 * (int64_t) n, nullptr, 0, nullptr, 0, false, st);   // mab776
                 dump_rows("l_out", il, pos0 + r1, Tf, cd.x + (size_t) r1 * 4 * n, 4 * n, card);
                 pre_prev = coef_f;
             }

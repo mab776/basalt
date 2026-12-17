@@ -4,6 +4,7 @@
 // collapse, router, routed and shared experts, expansion. Prefill runs the same path token by token.
 #pragma once
 
+#include "basalt/models/deepseek41/kernels/cvec.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/core/device.hpp"
@@ -128,6 +129,7 @@ public:
         return true;
     }
 
+    void set_control_vector(bool on) override { ds41kernels::cvec_set_enabled(on); }   // mab776: --control-vector-scaled, per request
     int max_window() const override { return std::clamp(m_.tiers().spec, 1, kMaxWindow); }
     bool copy_drafts() const override { return max_window() > 1; }
     // session_decode.cpp
