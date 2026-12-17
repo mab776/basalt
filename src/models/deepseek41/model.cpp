@@ -10,6 +10,8 @@
 #include "basalt/core/on_device.hpp"
 #include "basalt/log.hpp"
 #include "basalt/model/pack_json.hpp"
+#include "basalt/models/deepseek41/kernels/cvec.hpp"
+#include "models/deepseek41/control_vector.hpp"
 #include "models/deepseek41/model.hpp"
 
 #include "basalt/artifact/dequant.hpp"
@@ -770,6 +772,17 @@ model::Result DsModel::plan(const model::LoadRequest& req, core::LoadPlan& reads
     if (!split_ok) return {model::Status::Error, "deepseek41: " + err};
     if (!load(reads, req.ple_io == "ram", err)) return {model::Status::Error, "deepseek41: " + err};
     if (!resolve_context(req.max_context, err)) return {model::Status::Error, err};
+    if (!req.cvec_files.empty()) {   // mab776: --control-vector-scaled: the tables on every card that runs layers
+        std::string summary;
+        {
+            core::OnDevice here(card_device(0));
+            if (!load_control_vectors(req, g.n_layers, g.n_embd, 4, summary, err)) return {model::Status::Error, "deepseek41: " + err};
+        }
+        for (int c = 1; c < cards(); ++c) {
+            core::OnDevice here(card_device(c));
+            if (!ds41kernels::cvec_replicate(err)) return {model::Status::Error, "deepseek41: " + err};
+        }
+    }
     // the first session (the drafter takes its memory with it), then the KV pool and the expert tier, sized from what it
     // leaves, opened by the first session; what those share queues its reads in the start's plan. The slots beside it are
     // made once the tier is placed: the start's placement is the one-slot placement, and their own buffers come out of
