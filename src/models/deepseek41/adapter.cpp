@@ -22,6 +22,8 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace basalt::models::deepseek41 {
@@ -84,10 +86,50 @@ public:
     void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& out) const override { DsModel::plan_memory(ask, out); }
 
 
-    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs&, program::CommonOptions& o, int&) const override {
-        if (row.id != model::Flag::draft_experts) return false;
-        o.draft_experts = (int) value.number;
-        return true;
+    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
+        switch (row.id) {   // mab776: the control-vector flags, read as models/qwen4exp/flags.cpp reads them
+        case model::Flag::control_vector: o.cvec_files.push_back({value.text != nullptr ? value.text : "", 1.0f}); return true;
+        case model::Flag::control_vector_scaled: {   // FILE:SCALE, comma-separated; the LAST colon splits
+            std::stringstream list(args.next(row.name));
+            std::string item;
+            while (std::getline(list, item, ',')) {
+                const size_t colon = item.rfind(':');
+                char* end = nullptr;
+                const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
+                if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
+                    basalt::log::error("basalt deepseek41", "--control-vector-scaled: expected FILE:SCALE, got '%s'", item.c_str());
+                    code = 2;
+                    return true;
+                }
+                o.cvec_files.push_back({item.substr(0, colon), sc});
+            }
+            return true;
+        }
+        case model::Flag::control_vector_layer_range: {
+            model::FlagValue first, last;
+            if (!model::read_number(row.name, args.next(row.name), model::FlagKind::Int, first, code)) return true;
+            if (!model::read_number(row.name, args.next(row.name), model::FlagKind::Int, last, code)) return true;
+            o.cvec_first = (int) first.number;
+            o.cvec_last = (int) last.number;
+            return true;
+        }
+        case model::Flag::cvec_mode: o.cvec_mode = (value.text != nullptr && std::string(value.text) == "project") ? 0 : 1; return true;
+        case model::Flag::cvec_dir: {
+            const std::string d = args.next(row.name);
+            if (d == "per-layer") o.cvec_single = -1;
+            else if (d.rfind("single:", 0) == 0) {
+                model::FlagValue layer;
+                if (!model::read_number(row.name, d.c_str() + 7, model::FlagKind::Int, layer, code)) return true;
+                o.cvec_single = (int) layer.number;
+            } else {
+                basalt::log::error("basalt deepseek41", "--cvec-dir: per-layer or single:L, got '%s'", d.c_str());
+                code = 2;
+            }
+            return true;
+        }
+        case model::Flag::draft_experts: o.draft_experts = (int) value.number; return true;
+        default: return false;
+        }
     }
 
     model::KvFormats kv_formats() const override { return {{"fp8"}, {"fp16"}}; }

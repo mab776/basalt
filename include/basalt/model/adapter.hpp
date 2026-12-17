@@ -95,6 +95,8 @@ struct Result {
 struct LoadRequest {
     std::vector<std::string> paths;   ///< pack or GGUF shards
     std::string diag_dump;            ///< diagnostic: directory for per-layer tensor dumps (empty = off)
+    std::vector<std::pair<std::string, float>> cvec_files;   ///< control vectors (file, scale), for the models that take them
+    int cvec_first = -1, cvec_last = -1, cvec_mode = 1, cvec_single = -1;   ///< layer range, 0 = project / 1 = add, single:L
     int diag_tier_ram = -1;           ///< diagnostic: fixed RAM-tier experts per layer (-1 = sized from free memory)
     int diag_tier_vram = -1;          ///< diagnostic: fixed VRAM-tier experts per layer (-1 = sized from free memory)
     GpuCards gpus;                    ///< the cards, main first, their mode and shares (multi_gpu.hpp)

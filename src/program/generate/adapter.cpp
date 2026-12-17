@@ -403,6 +403,11 @@ bool load_request(const basalt::program::CommonOptions& o, const basalt::core::M
                   const basalt::model::ModelAdapter& adapter, basalt::model::LoadRequest& lreq, std::string& err) {
     lreq.paths = o.native_shards;
     lreq.diag_dump = o.diag_dump;
+    lreq.cvec_files = o.cvec_files;
+    lreq.cvec_first = o.cvec_first;
+    lreq.cvec_last = o.cvec_last;
+    lreq.cvec_mode = o.cvec_mode;
+    lreq.cvec_single = o.cvec_single;
     lreq.diag_tier_ram = o.diag_tier_ram;
     lreq.diag_tier_vram = o.diag_tier_vram;
     lreq.gpus = o.gpus;
