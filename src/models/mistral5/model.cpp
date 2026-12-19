@@ -709,7 +709,7 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
         basalt::log::info("basalt mistral5", "prompt reserve: %.0f MiB free above the VRAM reserve (%d expert%s a layer staged)",
                           (double) prompt_reserve_bytes_ / 1048576.0, max_off, max_off == 1 ? "" : "s");
     }
-    (void) req;
+    if (!load_cvec(req, err)) return {model::Status::Error, "mistral5: " + err};   // mab776
     if (dmap_[0]) {   // the head's rows are on the card now
         kernels::gather_rows(head_[0].w, (int64_t) mx8_bytes(1, head_[0].K), dmap_[0], dhead_[0].rows,
                              const_cast<uint8_t*>(dhead_[0].w), nullptr);

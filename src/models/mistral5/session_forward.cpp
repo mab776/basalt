@@ -27,12 +27,13 @@ namespace bk = basalt::kernels;
 void Session::stage(Work& w, const int32_t* tokens, int rows, int64_t pos0) {
     const int slot = (int) (stage_n_++ % kStage);
     core::window_sync::host_sync(stage_ev_[slot]);
-    int32_t* io = io_h_ + (size_t) slot * 2 * w.R;
+    int32_t* io = io_h_ + (size_t) slot * 3 * w.R;
+    for (int i = 0; i < w.R; ++i) io[2 * w.R + i] = cvec_on_ ? 1 : 0;   // mab776: the rows' control-vector flags
     for (int i = 0; i < rows; ++i) {
         io[i] = tokens ? tokens[i] : 0;
         io[w.R + i] = (int32_t) (pos0 + i);
     }
-    cudaMemcpyAsync(w.io, io, (size_t) 2 * w.R * 4, cudaMemcpyHostToDevice, stream_);
+    cudaMemcpyAsync(w.io, io, (size_t) 3 * w.R * 4, cudaMemcpyHostToDevice, stream_);
     cudaEventRecord(stage_ev_[slot], stream_);
 }
 
@@ -409,8 +410,23 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
     const bool fork = !w.prompt_rows(rows);
     struct Write {
         const float *u = nullptr, *u2 = nullptr, *write = nullptr, *retain = nullptr;
+        int site = -1;   // mab776: the control vector's site of this write (-1: none)
     } pend;
+    const Cvec& cv = m_.cvec();
+    const auto site_of = [&](size_t bi, bool ffn) { return cv.loaded() ? cv.site(bi, ffn) : -1; };
+    // mab776: the published abliterations edit every residual writer W of a block to W - B diag(s) B^T W; the same on the writer's
+    // output, before it is written into the streams. A window's rows carry their session's flag (staged beside the tokens: the
+    // window's graph is the same either way), a prompt chunk's rows are one session's.
+    const auto steer = [&](int site) {
+        const bool win = !w.prompt_rows(rows);
+        if (!win && !cvec_on_) return;
+        const int32_t* on = win ? w.io + 2 * (size_t) w.R : nullptr;
+        const size_t o = (size_t) site * cv.k;
+        for (const float* u : {pend.u, pend.u2})
+            if (u) cvec_project(const_cast<float*>(u), rows, E, cv.dirs + o * E, cv.s + o, cv.k, on, stream_);
+    };
     const auto step = [&](StreamRead a, StreamRead b, int n) {
+        if (pend.site >= 0) steer(pend.site);
         const StreamRead rd[2] = {a, b};
         stream_step(w.streams, pend.u, pend.u2, pend.write, pend.retain, g_.max_forget, rd, n, eps, rows, E, stream_);
         pend = {};
@@ -432,7 +448,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         const BlockWeights& b = blocks[bi];
         if (b.b.kind == Kind::Mlp) {
             ffn(b, b.up, b.down);
-            pend = {w.upd, nullptr, b.ffn.write, b.ffn.retain};
+            pend = {w.upd, nullptr, b.ffn.write, b.ffn.retain, site_of(bi, true)};
             continue;
         }
         // After sparse attention the card's experts can finish before the shared MLP. Collect
@@ -485,7 +501,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         }
         if (b.b.kind == Kind::Gdp) gdp(w, b, rows, window, xq != nullptr);
         else sdsa(w, b.sdsa, caches_[(size_t) b.state], w.xa, rows, pos, keys, w.upd, xq != nullptr, b.state);
-        pend = {w.upd, nullptr, b.attn.write, b.attn.retain};
+        pend = {w.upd, nullptr, b.attn.write, b.attn.retain, site_of(bi, false)};
         if (b.moe.layer < 0) continue;
         ffn(b, b.moe.sh_up, b.moe.sh_down);
         if (fork) {
@@ -493,7 +509,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
             if (overlap) bk::pdl_state().plain = 1;   // the next residual reads both streams
             else finish();
         }
-        pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain};
+        pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain, site_of(bi, true)};
     }
     if (only_block >= 0) {
         step({}, {}, 0);   // commit the pending residual before another chunk reuses the scratch

@@ -91,6 +91,23 @@ struct MtpWeights {
 };
 
 struct Sizing;
+
+/// mab776: a refusal-direction file's tables (control_vector.cpp): per site (unit * 2 + 0 mixer / 1 FFN) up to k unit directions and
+/// their strengths on the card, and which of a block's writes carry one.
+struct Cvec {
+    float* dirs = nullptr;        ///< [site][k][n_embd]
+    float* s = nullptr;           ///< [site][k]
+    int k = 0;
+    std::vector<uint8_t> has;     ///< [site]
+    std::vector<int> unit_of;     ///< [block index]: the release's block (a mixer and its FFN) the pack's block belongs to
+    bool loaded() const { return dirs != nullptr; }
+    /// The site of block `bi`'s mixer write (`ffn` false) or FFN write, or -1: no direction there.
+    int site(size_t bi, bool ffn) const {
+        const size_t i = (size_t) unit_of[bi] * 2 + (ffn ? 1 : 0);
+        return i < has.size() && has[i] ? (int) i : -1;
+    }
+};
+
 class TierExperts;
 class PromptPath;
 class TpPromptPath;
@@ -179,6 +196,9 @@ public:
     /// staging of the experts off the card, less what the open prompt path already holds; 0 when the card holds only
     /// copies, which a prompt borrows instead. KV growth drops this down to free_floor() before refusing a conversation.
     uint64_t prompt_room() const;
+    const Cvec& cvec() const { return cvec_; }
+    /// mab776: reads --control-vector-scaled (control_vector.cpp); with none, nothing.
+    bool load_cvec(const model::LoadRequest& req, std::string& err);
 
     // --gpu-mode tensor: the pair's link, the second card's thread, the launch gate and the exchanges' sync pairs (decode
     // window, the routed latent beside it, the drafter, the prompt).
@@ -304,6 +324,7 @@ private:
     std::unique_ptr<TpPromptPath> tp_prompt_;
     std::unique_ptr<BatchScratch> batch_[2];
     mutable core::SharedKvPool kv_pool_[2];
+    Cvec cvec_;
 };
 
 /// --draft-vocab FILE (empty: the shipped list; `none`: the whole head), set while the flags are read.
