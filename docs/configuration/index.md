@@ -276,8 +276,8 @@ A split or a peer's prompt stage keeps it on every card: each stage applies the 
 <!-- flag rows: server engine -->
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `control-vector` | entry or engine | file | off | Flash-Next and DeepSeek. A vector at scale 1. |
-| `control-vector-scaled` | entry or engine | `FILE:SCALE[,...]` | off | Flash-Next and DeepSeek. Vectors with their scales. |
+| `control-vector` | entry or engine | file | off | Flash-Next, DeepSeek and Mistral 5. A vector at scale 1. |
+| `control-vector-scaled` | entry or engine | `FILE:SCALE[,...]` | off | Flash-Next, DeepSeek and Mistral 5. Vectors with their scales (Mistral 5: a refusal-direction file of its own format, applied by projection to each block's writes; the scale multiplies its strengths). |
 | `control-vector-layer-range` | entry or engine | `A B` | 1 to last layer | Flash-Next and DeepSeek. Layers it applies to, inclusive. |
 | `cvec-mode` | entry or engine | `add`, `project` | `add` | Flash-Next and DeepSeek. `add`: h += s v. `project`: h -= s (h.v) v. |
 | `cvec-dir` | entry or engine | `per-layer`, `single:L` | `per-layer` | Flash-Next and DeepSeek. Each layer's own direction, or layer L's everywhere. |

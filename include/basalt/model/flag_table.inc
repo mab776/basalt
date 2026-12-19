@@ -1,5 +1,5 @@
 // Written by tools/flags/gen.py from data/flags.toml: edit the table and run it again.
-// table sha256 0bdbac6e3dd74d32c2589ca59fbc93d6216c923158a3043610a504e042615efc
+// table sha256 1ffc4eeb9849cf5f6073c3b8475400b15ddd8b5de0f35775295f7114ab1e8f1e
 // models sha256 ddf978cf5d9b0b167416fe91f83a875e193b79a6912acdb76b4f195db56ed846
 //
 // BASALT_FLAG(id, name, kind, common, eq, models, min_models, min, choices, error, area)
@@ -13,9 +13,9 @@ BASALT_FLAG(adapt_decay, "--adapt-decay", F64, false, false, 0x1, 0x0, 0, "", ""
 BASALT_FLAG(adapt_every, "--adapt-every", Int, false, false, 0x1, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(adapt_swaps, "--adapt-swaps", Int, false, false, 0x1, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(checkpoint_pool_mib, "--checkpoint-pool-mib", CountMib, true, false, 0x0, 0x0, 0, "", "", "basalt")
-BASALT_FLAG(control_vector, "--control-vector", String, false, false, 0x3, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(control_vector, "--control-vector", String, false, false, 0x203, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(control_vector_layer_range, "--control-vector-layer-range", Custom, false, false, 0x3, 0x0, 0, "", "", "basalt")
-BASALT_FLAG(control_vector_scaled, "--control-vector-scaled", Custom, false, false, 0x3, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(control_vector_scaled, "--control-vector-scaled", Custom, false, false, 0x203, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(conversation_cache_dir, "--conversation-cache-dir", String, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(conversation_cache_disk_mib, "--conversation-cache-disk-mib", CountMib, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(conversation_cache_disk_min_tokens, "--conversation-cache-disk-min-tokens", CountI32, true, false, 0x0, 0x0, 0, "", "", "basalt")

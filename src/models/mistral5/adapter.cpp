@@ -2,6 +2,7 @@
 // loads the pack into a Mistral5Model.
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/kernels/window_segs.hpp"
+#include "basalt/log.hpp"
 #include "basalt/model/flag_table.hpp"
 #include "basalt/model/flags.hpp"
 #include "basalt/program/options.hpp"
@@ -11,6 +12,9 @@
 #include "pretok_cased.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <sstream>
+#include <string>
 
 namespace basalt::models::mistral5 {
 namespace {
@@ -69,7 +73,27 @@ public:
     // --kv: the sparse attention's caches, the release's FP8 rows or int8 rows of the same size
     model::KvFormats kv_formats() const override { return {{"fp8"}, {"int8"}}; }
     // --draft-vocab: the MTP head's tokens
-    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs&, program::CommonOptions&, int&) const override {
+    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
+        if (row.id == model::Flag::control_vector) {   // mab776: a refusal-direction file (control_vector.cpp)
+            o.cvec_files.push_back({value.text != nullptr ? value.text : "", 1.0f});
+            return true;
+        }
+        if (row.id == model::Flag::control_vector_scaled) {   // FILE:SCALE, comma-separated; the LAST colon splits
+            std::stringstream list(args.next(row.name));
+            std::string item;
+            while (std::getline(list, item, ',')) {
+                const size_t colon = item.rfind(':');
+                char* end = nullptr;
+                const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
+                if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
+                    basalt::log::error("basalt mistral5", "--control-vector-scaled: expected FILE:SCALE, got '%s'", item.c_str());
+                    code = 2;
+                    return true;
+                }
+                o.cvec_files.push_back({item.substr(0, colon), sc});
+            }
+            return true;
+        }
         if (row.id != model::Flag::draft_vocab) return false;
         draft_vocab_file() = value.text;
         return true;

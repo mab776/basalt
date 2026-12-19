@@ -47,6 +47,13 @@ struct StreamRead {
 void stream_step(float* streams, const float* update, const float* update2, const float* write, const float* retain,
                  float max_forget, const StreamRead* reads, int n_reads, float eps, int rows, int width, void* stream);
 
+// ---- control vector (mab776) -------------------------------------------------------------------------------------------
+
+constexpr int kCvecMaxRank = 4;   ///< directions a site projects out at most
+/// u[r] -= sum_j s[j] (u[r] . dirs[j]) dirs[j] for the rows whose on[r] != 0 (`on` null: every row); dirs [k][width] unit
+/// rows, s [k] the strengths, all on the card.  A row with its flag off is not read or written.
+void cvec_project(float* u, int rows, int width, const float* dirs, const float* s, int k, const int32_t* on, void* stream);
+
 // ---- glue -------------------------------------------------------------------------------------------------------------
 
 /// y = relu(cap tanh(x / cap))^2 over n values (the squared ReLU of the dense MLP and the shared expert).

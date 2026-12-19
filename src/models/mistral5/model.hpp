@@ -78,6 +78,22 @@ struct MtpWeights {
     MoeWeights moe;
 };
 
+/// mab776: a refusal-direction file's tables (control_vector.cpp): per site (unit * 2 + 0 mixer / 1 FFN) up to k unit directions and
+/// their strengths on the card, and which of a block's writes carry one.
+struct Cvec {
+    float* dirs = nullptr;        ///< [site][k][n_embd]
+    float* s = nullptr;           ///< [site][k]
+    int k = 0;
+    std::vector<uint8_t> has;     ///< [site]
+    std::vector<int> unit_of;     ///< [block index]: the release's block (a mixer and its FFN) the pack's block belongs to
+    bool loaded() const { return dirs != nullptr; }
+    /// The site of block `bi`'s mixer write (`ffn` false) or FFN write, or -1: no direction there.
+    int site(size_t bi, bool ffn) const {
+        const size_t i = (size_t) unit_of[bi] * 2 + (ffn ? 1 : 0);
+        return i < has.size() && has[i] ? (int) i : -1;
+    }
+};
+
 class TierExperts;
 class PromptPath;
 struct BatchScratch;
@@ -144,6 +160,9 @@ public:
     /// The sessions' KV pool: one conversation of the whole context's cells and every slot's state (continuous.md).
     core::SharedKvPool& kv_pool() const { return kv_pool_; }
     int reserve_mib() const { return reserve_mib_; }
+    const Cvec& cvec() const { return cvec_; }
+    /// mab776: reads --control-vector-scaled (control_vector.cpp); with none, nothing.
+    bool load_cvec(const model::LoadRequest& req, std::string& err);
 
 private:
     float* small(const std::string& name, uint64_t floats, core::LoadPlan& reads, int file, std::string& err);
@@ -193,6 +212,7 @@ private:
     std::unique_ptr<PromptPath> prompt_;
     std::unique_ptr<BatchScratch> batch_;
     mutable core::SharedKvPool kv_pool_;
+    Cvec cvec_;
 };
 
 /// --draft-vocab FILE (empty: the shipped list; `none`: the whole head), set while the flags are read.

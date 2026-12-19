@@ -24,12 +24,13 @@ namespace bk = basalt::kernels;
 void Session::stage(Work& w, const int32_t* tokens, int rows, int64_t pos0) {
     const int slot = (int) (stage_n_++ % kStage);
     core::window_sync::host_sync(stage_ev_[slot]);
-    int32_t* io = io_h_ + (size_t) slot * 2 * kRows;
+    int32_t* io = io_h_ + (size_t) slot * 3 * kRows;
+    for (int i = 0; i < w.R; ++i) io[2 * w.R + i] = cvec_on_ ? 1 : 0;   // mab776: the rows' control-vector flags
     for (int i = 0; i < rows; ++i) {
         io[i] = tokens ? tokens[i] : 0;
         io[w.R + i] = (int32_t) (pos0 + i);
     }
-    cudaMemcpyAsync(w.io, io, (size_t) 2 * w.R * 4, cudaMemcpyHostToDevice, stream_);
+    cudaMemcpyAsync(w.io, io, (size_t) 3 * w.R * 4, cudaMemcpyHostToDevice, stream_);
     cudaEventRecord(stage_ev_[slot], stream_);
 }
 
@@ -314,8 +315,23 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window) {
     const bool fork = !prompt_rows(rows);
     struct Write {
         const float *u = nullptr, *u2 = nullptr, *write = nullptr, *retain = nullptr;
+        int site = -1;   // mab776: the control vector's site of this write (-1: none)
     } pend;
+    const Cvec& cv = m_.cvec();
+    const auto site_of = [&](size_t bi, bool ffn) { return cv.loaded() ? cv.site(bi, ffn) : -1; };
+    // mab776: the published abliterations edit every residual writer W of a block to W - B diag(s) B^T W; the same on the writer's
+    // output, before it is written into the streams. A window's rows carry their session's flag (staged beside the tokens: the
+    // window's graph is the same either way), a prompt chunk's rows are one session's.
+    const auto steer = [&](int site) {
+        const bool win = !prompt_rows(rows);
+        if (!win && !cvec_on_) return;
+        const int32_t* on = win ? w.io + 2 * (size_t) w.R : nullptr;
+        const size_t o = (size_t) site * cv.k;
+        for (const float* u : {pend.u, pend.u2})
+            if (u) cvec_project(const_cast<float*>(u), rows, E, cv.dirs + o * E, cv.s + o, cv.k, on, stream_);
+    };
     const auto step = [&](StreamRead a, StreamRead b, int n) {
+        if (pend.site >= 0) steer(pend.site);
         const StreamRead rd[2] = {a, b};
         stream_step(w.streams, pend.u, pend.u2, pend.write, pend.retain, g_.max_forget, rd, n, eps, rows, E, stream_);
         pend = {};
@@ -332,7 +348,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window) {
                 glu(w, w.ffh, (int64_t) rows * b.up.rows);
                 mx8(w, b.down, w.ffh, rows, w.upd, false);
             }
-            pend = {w.upd, nullptr, b.ffn.write, b.ffn.retain};
+            pend = {w.upd, nullptr, b.ffn.write, b.ffn.retain, site_of(bi, true)};
             continue;
         }
         if (b.moe.layer >= 0) {
@@ -355,7 +371,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window) {
         }
         if (b.b.kind == Kind::Gdp) gdp(w, b, rows, window, xq != nullptr);
         else sdsa(w, b.sdsa, caches_[(size_t) b.state], w.xa, rows, pos, keys, w.upd, xq != nullptr, b.state);
-        pend = {w.upd, nullptr, b.attn.write, b.attn.retain};
+        pend = {w.upd, nullptr, b.attn.write, b.attn.retain, site_of(bi, false)};
         if (b.moe.layer < 0) continue;
         step({b.ffn.read, b.ffn_norm, w.xf, xq}, {}, 1);
         shared_expert(w, b.moe, w.xf, rows, w.upd, xq != nullptr);
@@ -363,7 +379,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window) {
         const BlockWeights* nb = bi + 1 < blocks.size() ? &blocks[bi + 1] : nullptr;
         const Mx8* warm = !nb ? nullptr : nb->b.kind == Kind::Gdp ? &nb->gdp.in : nb->b.kind == Kind::Mlp ? &nb->up : &nb->sdsa.qkv;
         moe_finish(w, b.moe, rows, true, w.routed, warm);
-        pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain};
+        pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain, site_of(bi, true)};
     }
     step({m_.readout(), m_.output_norm(), w.hn, nullptr}, {}, 1);
     if (!segs_.empty()) {   // a batch window: each segment's taps to its session, every row's logits to the shared rows
