@@ -30,6 +30,29 @@ bool Session::join_body(std::string& err) {
     return ok;
 }
 
+// A window's rows by their segment's adapter, to the card.  A batch's graphs run a bucket of rows: those past R have none.
+// A prompt chunk of more rows is all this session's, and hands its adapter to the kernels itself.
+void Session::stage_adapters(int R) {
+    if (!m_.adapters()) return;
+    ad_chunk_ = !win(R);
+    if (ad_chunk_) return;
+    const int n = bsegs_.empty() ? R : std::min(bucket(R), rows_);
+    std::fill_n(ad_row_h_, n, adapter::Bank::kBase);
+    each_seg(0, R, [&](const Seg& sg) { std::fill_n(ad_row_h_ + sg.row0, sg.rows, sg.s->adapter_); });
+    cudaMemcpyAsync(ad_row_, ad_row_h_, (size_t) n * 4, cudaMemcpyHostToDevice, stream_);
+}
+
+// The steps of the rows' adapters on layer `l`'s writer `at`, whose output y holds `rows` rows; y's first is row `from` of
+// the call.
+void Session::adapt(int l, At at, float* y, int rows, int from) {
+    const adapter::Bank* bank = m_.adapters();
+    if (!bank) return;
+    const adapter::Step steps[] = {{place_of(l, at), y, g_.n_embd}};
+    constexpr adapter::Num kF32 = adapter::Num::F32;
+    if (ad_chunk_) adapter::chunk(*bank, m_.card_device(0), adapter_, steps, y, kF32, kF32, rows, ad_z_, stream_);
+    else adapter::window(*bank, m_.card_device(0), steps, y, kF32, kF32, rows, ad_row_ + from, ad_z_, stream_);
+}
+
 // R rows at pos0..: the whole forward; the logits of the last `head_rows` rows go to logits_. The chunk starts on
 // card 0 and, with a split, ends on the head card: its work is queued last and the caller samples there.
 bool Session::run_rows(const int32_t* tokens, int R, int64_t pos0, int head_rows, std::string& err) {
@@ -88,6 +111,7 @@ bool Session::run_body(const int32_t* tokens, int R, int64_t pos0, int head_rows
             return false;
         }
     put_f32(e_, h_e_, d_e_, (int64_t) R * E);
+    stage_adapters(R);
     if (graphs_) {   // the window's first position, for the graphs' row spans (sliding-window layers)
         *pos_h_ = (int32_t) pos0;
         cudaMemcpyAsync(pos_d_, pos_h_, 4, cudaMemcpyHostToDevice, stream_);

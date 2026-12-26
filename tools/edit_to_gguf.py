@@ -6,6 +6,8 @@
 EDIT is one of the published forms, and PACK the model it is for:
   .npz          Q [n_embd, k] with scales [n_layers, 2] (attention, shared expert)
   .npz          Q [n_embd, k] with blocks, kinds ("mix" or "ffn") and scales, one entry each
+  .npz          Q [n_layers, n_embd, k], scales [n_layers, comps], comps ("attn", "mlp", "rup") and G [n_layers, comps, n_embd],
+                the post-norm's weights the directions were taken behind (Hy4-flash)
   .safetensors  B.<layer> [n_embd, k] and s.<layer> [k], for all that writes the residual in the layer
 
 The edit is a step on a projection's output, y - s Q (Q^T y): no weight is read or changed.
@@ -34,6 +36,11 @@ def writers(meta: dict) -> tuple[str, list[dict[str, list[str]]]]:
         # a layer is a mixer (M or *) and the MLP or the experts behind it
         return "nemochonk", [{"mix": ["attn_output"], "ffn": after.get(layer[1:], [])}
                              for layer in re.findall(r"[M*][-E]?", meta["gguf_kv"]["mistral5.layer_pattern"])]
+    if meta["arch"] == "hy4flash":
+        kv = meta["gguf_kv"]
+        dense = int(kv["hy_v4_flash.leading_dense_block_count"])
+        return "hy4flash", [{"attn": ["attn_output"], "mlp": ["ffn_down" if layer < dense else "ffn_down_shexp"],
+                             "rup": [] if layer < dense else ["ffn_routed_up"]} for layer in range(int(kv["hy_v4_flash.block_count"]))]
     if meta["arch"] == "deepseek41":
         return "deepseek41", [{"mix": ["attn_output_b"], "ffn": ["ffn_down_shexp"]}] * int(meta["gguf_kv"]["deepseek41.block_count"])
     raise SystemExit(f"{meta['arch']}: this model takes no such edit")
@@ -66,6 +73,14 @@ def edits(path: pathlib.Path):
         return
     with np.load(path, allow_pickle=False) as z:
         q, scales = z["Q"], z["scales"]
+        if "G" in z.files:
+            # behind a norm y -> g y the edit is y - s P y with P onto the span of diag(g) Q, not of Q
+            gains, comps = z["G"], z["comps"].tolist()
+            for layer, row in enumerate(scales.tolist()):
+                for c, (kind, s) in enumerate(zip(comps, row, strict=True)):
+                    basis = np.linalg.qr(gains[layer, c].astype(np.float64)[:, None] * q[layer])[0].astype(np.float32)
+                    yield layer, kind, basis, np.full(basis.shape[1], s)
+            return
         if "blocks" in z.files:
             entries = zip(z["blocks"].tolist(), z["kinds"].tolist(), scales.tolist(), strict=True)
         else:
@@ -86,6 +101,8 @@ def convert(edit: pathlib.Path, meta: dict, out: pathlib.Path) -> int:
             continue
         if not 0 <= layer < len(layers) or not np.allclose(q.T @ q, np.eye(q.shape[1]), atol=1e-3):
             raise SystemExit(f"{edit}: layer {layer} is not the model's, or its directions are not orthonormal")
+        if not layers[layer][kind]:
+            raise SystemExit(f"{edit}: layer {layer} has no {kind} writer")
         for tensor in layers[layer][kind]:
             for name, m in (("a", q.T), ("b", -q * s)):   # [k, n_embd] and [n_embd, k]
                 w.add_raw(f"blk.{layer}.{tensor}.output.lora_{name}", list(m.shape[::-1]), "F32", np.ascontiguousarray(m, "<f4").tobytes())

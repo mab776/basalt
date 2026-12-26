@@ -92,6 +92,8 @@ struct Bufs {
           *xlat = nullptr, *lat_out = nullptr, *moe_out = nullptr, *sh = nullptr, *erows = nullptr, *ekv = nullptr, *evalid = nullptr,
           *pair_rows = nullptr, *h_e = nullptr, *h_evalid = nullptr, *d_e = nullptr, *d_evalid = nullptr;
     uint8_t *eraw = nullptr, *h_eraw = nullptr, *d_eraw = nullptr;
+    int32_t *ad_row = nullptr, *ad_row_h = nullptr;   // with adapters: a window's rows by their adapter
+    float* ad_z = nullptr;                            // ... and their steps' scratch
     int32_t *icells = nullptr, *meta_d = nullptr, *meta_h = nullptr, *ids = nullptr, *pair_map = nullptr, *pair_ident = nullptr,
             *mmq_ident = nullptr;
     void *mmq_xq = nullptr, *xq_lat = nullptr, *xq_xn = nullptr;

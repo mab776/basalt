@@ -6,6 +6,7 @@
 
 #include "basalt/models/hy4flash/kv_row.hpp"
 
+#include "basalt/adapter/bank.hpp"
 #include "basalt/model/batch_rows.hpp"
 #include "basalt/core/expert_tier.hpp"
 #include "basalt/core/pooled_kv.hpp"
@@ -56,6 +57,9 @@ constexpr uint64_t kExpertLendSegment = 256ull << 20;
 
 /// The device bytes `name` takes as it loads (the tensor loop's own roundings: the Q8_0 head, the BF16 routers).
 uint64_t tensor_dev_bytes(const std::string& name, const TensorRef& t);
+
+/// The refusal of --adapter with --gpu-mode split, whose second card holds no factors here.
+inline constexpr const char* kNoSplitAdapters = "--adapter: hy4flash's --gpu-mode split takes no adapter";
 
 class Hy4Model final : public model::LoadedModel, private model::SplitHooks {
 public:
@@ -165,6 +169,8 @@ public:
     /// Any layer's routed experts in the EXL3 or STQ-PAIR1 families (experts.layout v6-v8 types 160+/192+): the decode
     /// takes FP32 activation rows and the prompt path dequantizes to FP16 instead of reading the blobs with MMQ.
     bool has_stq_layers() const { return stq_pack_; }
+    /// The adapters served beside the weights; null: none.
+    const adapter::Bank* adapters() const { return adapted_ ? &bank_ : nullptr; }
     /// Every present layer's routed experts in the EXL3 or STQ-PAIR1 families: the prompt's uniform expert staging
     /// (the ring, the PeerShare) steps aside only when all of a card's layers are STQ -- a mixed pack still stages
     /// its plain layers through them.
@@ -177,6 +183,8 @@ private:
     std::string split_part(size_t card) const override;
 
     Pack pack_;
+    adapter::Bank bank_;
+    bool adapted_ = false;
     model::ModelDesc desc_;
     std::map<std::string, DevTensor> dev_;
     core::LoadPlan* planning_ = nullptr;

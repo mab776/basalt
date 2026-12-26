@@ -281,6 +281,11 @@ bool Session::make_bufs(Bufs& b, int R, std::string& err, uint64_t* count) {
     }
     b.h_e = map_pin((int64_t) R * E, b.d_e);
     b.h_evalid = map_pin(R, b.d_evalid);
+    if (const adapter::Bank* bank = m_.adapters()) {
+        b.ad_row = (int32_t*) f(R);
+        b.ad_row_h = (int32_t*) pin(R);
+        b.ad_z = f((int64_t) bk::adapter::scratch_floats(1, R, bank->max_rank()));
+    }
     // The pinned staging that reads the experts' VRAM pointers zero-copy only pays when every expert is on the main
     // card; with a RAM or peer tier the ring already stages them, and the pinned path stalls the layer behind its
     // router ids (measured: Hy4 16K prefill 4096 -> 2950 tok/s). A pack with STQ layers needs the same staging for
@@ -447,6 +452,7 @@ void Session::use(const Bufs& b) {
     xq_n_q8p_ = false;
     h_eraw_ = b.h_eraw; h_e_ = b.h_e; h_evalid_ = b.h_evalid;
     d_eraw_ = b.d_eraw; d_e_ = b.d_e; d_evalid_ = b.d_evalid;
+    ad_row_ = b.ad_row; ad_row_h_ = b.ad_row_h; ad_z_ = b.ad_z;
 }
 
 }  // namespace basalt::models::hy4flash

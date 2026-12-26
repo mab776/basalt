@@ -235,6 +235,7 @@ bool Session::attention_step(int l, int64_t pos0, int R, int step, std::string& 
         if (diag(l)) dump("attn_gated-" + std::to_string(l), vout_, (int64_t) R * H * g_.v_dim);
         gemm(wout, vout_, attn_raw_, H * g_.v_dim, E, R);
     }
+    adapt(l, At::Attn, attn_raw_, R, step * arows_);   // attn_raw_ holds this step's rows
     if (phases & kRaw) return true;
     bk::rms_norm_rows(attn_raw_, F(l, "post_attention_norm.weight"), attn_, R, E, g_.rms_eps, stream_);
     if (diag(l)) dump("attn_out-" + std::to_string(l), attn_, (int64_t) R * E);

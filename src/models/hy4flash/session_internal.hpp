@@ -22,6 +22,7 @@
 #include "basalt/core/progress.hpp"
 #include "basalt/core/tier_reports.hpp"
 #include "basalt/core/window_sync.hpp"
+#include "basalt/adapter/apply.hpp"
 #include "basalt/core/file_reads.hpp"
 #include "basalt/kernels/bf16_gemv.hpp"
 #include "basalt/kernels/cpu/native_expert.hpp"
@@ -55,6 +56,7 @@
 #include "models/hy4flash/session_bufs.hpp"
 #include "models/hy4flash/stq_peer_prefill.hpp"
 #include "models/hy4flash/vision_encoder.hpp"   // [vision]
+#include "models/hy4flash/places.hpp"
 
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
@@ -162,6 +164,10 @@ public:
     model::Result prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid grid,
                                      const model::PrefillCallbacks&) override;
     // session.cpp
+    // --adapter: the request's, by its name; the conversation's from here on
+    uint64_t adapter_id(const std::string& name, bool& known) const override { return adapter::id_of(m_.adapters(), name, known); }
+    bool adapter_decode_only(uint64_t id) const override { return adapter::decode_only_of(m_.adapters(), id); }
+    void set_adapter(uint64_t id) override { adapter_ = m_.adapters() ? m_.adapters()->by_id(id) : adapter::Bank::kBase; }
     model::Result prepare() override;
     bool drafter_init(std::string& e);
     bool ensure_slot_active(std::string& err);
@@ -279,6 +285,11 @@ private:
         else
             for (const Seg& sg : bsegs_) fn(sg);
     }
+    // ---- adapters (--adapter): steps on what writes the residual (places.hpp), y [rows][n_embd] in place.  A window's rows
+    // go by the map stage_adapters laid (each by its segment's), a prompt chunk's all by this session's.
+    void stage_adapters(int R);
+    void adapt(int l, At at, float* y, int rows, int from = 0);
+    void routed_up(int l, int R);
     // session_attention.cpp
     const Seg& seg_of(int t) const;
     int64_t row_pos(int64_t pos0, int t) const;
@@ -552,6 +563,10 @@ private:
 
     Hy4Model& m_;
     const Geometry& g_;
+    int adapter_ = adapter::Bank::kBase;   // the conversation's (set_adapter)
+    bool ad_chunk_ = false;                // the rows staged last are a prompt chunk's
+    float* ad_z_ = nullptr;
+    int32_t *ad_row_ = nullptr, *ad_row_h_ = nullptr;
     cudaStream_t stream_ = nullptr;
     cudaEvent_t ev_ = nullptr, eng_ev_ = nullptr;
     std::vector<void*> bufs_, pinned_;

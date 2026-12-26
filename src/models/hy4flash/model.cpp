@@ -4,6 +4,8 @@
 #include "basalt/program/flag_rules.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "models/hy4flash/model.hpp"
+#include "models/hy4flash/places.hpp"
+#include "basalt/core/start_refusal.hpp"
 
 #include "basalt/artifact/dequant.hpp"
 #include "basalt/artifact/gguf_reader.hpp"
@@ -430,6 +432,12 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
     if (!open_pack(path, pack_, err)) return {model::Status::Error, "hy4flash: " + err};
     cudaGetDevice(&device_);
     const Geometry& g = pack_.geo;
+    if (!req.adapters.empty()) {   // read before any weight moves
+        if (req.gpus.mode == program::GpuMode::Split) return {model::Status::Error, core::refuse_settings(kNoSplitAdapters)};
+        if (!bank_.read(adapter_places(g.n_layers, g.n_dense, g.n_embd), req.adapters, err))
+            return {model::Status::Error, core::refuse_settings("--adapter: " + err)};
+        adapted_ = true;
+    }
     tier_lo_ = {g.n_dense, g.n_dense};
     tier_n_ = {g.n_layers - g.n_dense, g.n_layers - g.n_dense};
     desc_.arch = "hy4flash";
@@ -832,6 +840,8 @@ model::Result Hy4Model::attach(const model::LoadRequest&, std::vector<std::uniqu
         OnDevice here(card_device((int) c));
         if (!shared_tier_[c].tier->attach(err)) return {model::Status::Error, "hy4flash: " + err};
     }
+    if (adapted_ && (!bank_.upload(err) || !bank_.holds(0, pack_.geo.n_layers, true, err)))
+        return {model::Status::Error, "hy4flash: " + err};
     if (dfly_) {   // the drafts' head screen, made from the head the reads placed
         OnDevice here(card_device(head_card()));
         if (!dfly_->pack_screen(nullptr, err)) return {model::Status::Error, "hy4flash: " + err};

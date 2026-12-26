@@ -10,6 +10,7 @@
 #include "basalt/prefill/moe_mmq.hpp"
 #include "models/hy4flash/context_policy.hpp"
 #include "models/hy4flash/dfly.hpp"
+#include "models/hy4flash/places.hpp"
 #include "models/hy4flash/session_bufs.hpp"
 
 #include <algorithm>
@@ -38,6 +39,16 @@ void Hy4Model::plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
     Hy4Model m;
     m.pack_ = read.pack;
     std::string err;
+    adapter::Cost adapters;
+    if (!req.adapters.empty()) {
+        const Geometry& a = m.pack_.geo;
+        const adapter::Places places = adapter_places(a.n_layers, a.n_dense, a.n_embd);
+        std::string why;
+        if (req.gpus.mode == program::GpuMode::Split) p.reason = kNoSplitAdapters;
+        else if (!adapter::cost(places, req.adapters, adapters, why) || !m.bank_.read(places, req.adapters, why)) p.reason = "--adapter: " + why;
+        if (!p.reason.empty()) return;
+        m.adapted_ = true;   // the row buffers of the dry run hold the adapters' too
+    }
     const Geometry& g = m.pack_.geo;
     m.flags_ = req;
     m.flags_.kv = ask.kv;
@@ -74,6 +85,7 @@ void Hy4Model::plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
         const uint64_t past = !t.shape.empty() && prefill::mmq::supported(type) ? prefill::mmq::read_past_bytes(type, (int64_t) t.shape[0]) : 0;
         c.weights += core::cuda_malloc_bytes(bytes + past);
     }
+    c.weights += adapters.dense;
     if (req.draft) {
         uint64_t dfly = 0;
         if (dfly_weight_bytes(m.pack_, dfly, err)) c.weights += dfly;
