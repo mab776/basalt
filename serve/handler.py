@@ -21,7 +21,7 @@ from serve.security import (frame_ancestors, host_allowed, key_matches, may_edit
 from serve.live import AnswerNowRefused
 from serve.monitor import clear as clear_monitor, gather
 from serve.prompt import ContextOverflow
-from serve.router import POOL_PREFIX_CHARS, Router
+from serve.router import MAB776_ABLIT_MODEL, POOL_PREFIX_CHARS, Router
 from serve.session_dates import session_date_kw
 from serve.startup import RETRY_AFTER_S
 from serve.service_core import QUEUE_BEAT_S
@@ -529,6 +529,10 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
             elif path == "/slots":
                 if self._authorized():
                     self._json(200, router.slot_rows(router.shown()))
+            elif path == "/settings" and MAB776_ABLIT_MODEL:   # mab776: the mode page reads its switch
+                if self._authorized():
+                    self._json(200, {"defaults": {**router.shown().sampling_defaults,
+                                                  "experimental_speed_projection": router.mab776_ablit}})
             elif path == "/v1/status":
                 if self._authorized():
                     self._v1_status()
@@ -701,6 +705,16 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                         shown._save_totals()
                     self._json(200, {"status": "reset", "previous": str(prev) if prev else None})
                     return
+                if path == "/settings" and MAB776_ABLIT_MODEL:   # mab776: the mode page's Normal/Abliterated, live
+                    if not self._authorized():
+                        return
+                    d = req.get("defaults") if isinstance(req.get("defaults"), dict) else req
+                    v = d.get("experimental_speed_projection")
+                    if not isinstance(v, bool):
+                        raise ValueError("defaults.experimental_speed_projection: true or false")
+                    router.mab776_ablit = v
+                    self._json(200, {"defaults": {**router.shown().sampling_defaults, "experimental_speed_projection": v}})
+                    return
                 if path == "/v1/answer_now":
                     rid = req.get("request_id")
                     if rid is not None and not isinstance(rid, str):
@@ -755,10 +769,12 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                 if self.svc is None:
                     self._unknown_model(path, requested)
                     return
+                asked = self.svc.model
+                self.svc = router.mab776_switched(self.svc)   # mab776: the switch; the reply keeps the asked name
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
                     self.svc.monitor.begin(path, req)
                 self.svc.request_ctx.path = path
-                self.svc.request_ctx.model = self.svc.model  # always the served name, never the requested one
+                self.svc.request_ctx.model = asked           # always the served name, never the requested one
                 self.svc.request_ctx.arrived = time.time()   # arrival timestamp for end-to-end / TTFT histograms
                 with document_sources(self._image_access()):   # a document by URL or path follows the image rules
                     responses = path == "/v1/responses"

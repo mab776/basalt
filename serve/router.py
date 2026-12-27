@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import os
 import threading
 import time
 
@@ -96,6 +97,9 @@ def load_failure(name: str, e: Exception) -> Exception:
     return (type(e) if isinstance(e, (GpuBusy, EngineStuck)) else EngineDied)(text)
 
 
+# mab776: the adapter entry the mode page's Normal/Abliterated switch puts its base model's requests on
+MAB776_ABLIT_MODEL = os.environ.get("MAB776_ABLIT_MODEL", "").strip()
+
 class Router(RouterStatus):
     clock = staticmethod(time.time)                     # when a request arrived and how long it waited (tests set it)
 
@@ -113,6 +117,7 @@ class Router(RouterStatus):
         self.slept: list = []                           # the models externally parked; no automatic turns until wake
         self.services = list(services)
         self.adapted: list = []                         # the adapter entries' services, each on one of `services`
+        self.mab776_ablit = False                       # mab776: the switch; POST /settings sets it
         self.pools = pools or {}
         self.pool_spread = pool_spread
         self.engines = [r for s in self.services for r in self.replicas_for(s)]
@@ -266,6 +271,14 @@ class Router(RouterStatus):
                 if name in svc.served_names():
                     return svc
         return None
+
+    def mab776_switched(self, svc):
+        """mab776: with the switch on, a request for the base model of the MAB776_ABLIT_MODEL entry runs as that entry."""
+        if self.mab776_ablit and MAB776_ABLIT_MODEL:
+            other = self.service_for(MAB776_ABLIT_MODEL)
+            if other is not None and base_of(other) is svc:
+                return other
+        return svc
 
     def shown(self):
         """The status routes show a swap target, an externally held model, the current model, or the first."""

@@ -137,6 +137,19 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/v1/completions", {"model": "Qwen4 pi", "prompt": "hi", "max_tokens": 4})[0], 200)
         self.assertEqual(self.engine.requests[-1][1][ADAPTER_KEY], "Qwen4%20pi")
 
+    def test_mab776_switch(self):
+        from unittest import mock
+        self.assertEqual(self.ask("GET", "/settings")[0], 404)   # no MAB776_ABLIT_MODEL, no route
+        with mock.patch("serve.router.MAB776_ABLIT_MODEL", "Qwen4 pi"), mock.patch("serve.handler.MAB776_ABLIT_MODEL", "Qwen4 pi"):
+            self.assertIs(self.ask("GET", "/settings")[1]["defaults"]["experimental_speed_projection"], False)
+            for on in (True, False):
+                status, got = self.ask("POST", "/settings", {"defaults": {"experimental_speed_projection": on}})
+                self.assertEqual((status, got["defaults"]["experimental_speed_projection"]), (200, on))
+                for name, adapter in (("Qwen4", "Qwen4%20pi" if on else None), ("Qwen4 pi", "Qwen4%20pi")):
+                    status, reply = self.chat(name)
+                    self.assertEqual((status, reply["model"], self.engine.requests[-1][1].get(ADAPTER_KEY)), (200, name, adapter))
+            self.assertEqual(self.ask("POST", "/settings", {"defaults": {}})[0], 400)
+
     def test_no_request_field_picks_an_adapter(self):
         for field in ("adapter", "_adapter", "('adapter',)"):
             self.chat("Qwen4", **{field: "Qwen4%20pi"})
